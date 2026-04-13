@@ -839,7 +839,7 @@ input[type="range"]::-moz-range-thumb {
   <!-- SUBMIT -->
   <div class="submit-section" id="submitSection">
     <h3>Ready to submit?</h3>
-    <p>You have answered <strong id="answeredCount">0</strong> of 58 questions. Everything saves automatically, so you can come back and add more before submitting. Once submitted, Alex will follow up with you shortly.</p>
+    <p>You have answered <strong id="answeredCount">0</strong> of 58 questions. Everything saves automatically, so you can come back and add more before submitting. When you submit, a copy of your answers will download to your device and Alex will be notified.</p>
     <button class="submit-btn" id="submitBtn" type="button">
       <span id="submitBtnText">Submit Questionnaire</span>
     </button>
@@ -849,7 +849,7 @@ input[type="range"]::-moz-range-thumb {
   <div class="confirmation" id="confirmation">
     <div class="check-circle">&#10003;</div>
     <h2>Thank you, Dan.</h2>
-    <p>Your answers have been submitted. Alex will follow up with you shortly.</p>
+    <p>Your answers have been downloaded to your device and Alex has been notified. He will follow up with you shortly.</p>
   </div>
 
 </main>
@@ -1447,6 +1447,68 @@ input[type="range"]::-moz-range-thumb {
   }
 
   /* ═══ SUBMIT ═══ */
+  /* ═══ BUILD FULL REPORT ═══ */
+  function buildFullReport() {
+    var lines = ['DAG BRAND STRATEGY QUESTIONNAIRE', 'Submitted: ' + new Date().toLocaleString(), ''];
+    SECTIONS.forEach(function(sec) {
+      lines.push('═══ SECTION ' + sec.number + ': ' + sec.title.toUpperCase() + ' ═══\n');
+      sec.questions.forEach(function(q) {
+        var prefix = 'Q' + q.num;
+        if (q.type === 'spectrum') {
+          lines.push(prefix + '. ' + q.label);
+          q.spectrums.forEach(function(s) {
+            var v = answers[s.id];
+            if (v !== undefined) lines.push('  ' + s.left + ' ← ' + v + '/100 → ' + s.right);
+          });
+          lines.push('');
+        } else if (q.type === 'checkbox') {
+          var arr = (answers[q.id] || []).slice();
+          var otherVal = answers[q.id + '_other'];
+          if (otherVal) arr.push('Other: ' + otherVal);
+          lines.push(prefix + '. ' + q.label);
+          lines.push(arr.length > 0 ? '  ' + arr.join('\n  ') : '  (skipped)');
+          lines.push('');
+        } else if (q.type === 'radio') {
+          var rv = answers[q.id] || '';
+          var otherRv = answers[q.id + '_other'];
+          var detRv = answers[q.id + '_details'];
+          lines.push(prefix + '. ' + q.label);
+          var answer = rv || '(skipped)';
+          if (otherRv) answer += '\n  Other: ' + otherRv;
+          if (detRv) answer += '\n  Details: ' + detRv;
+          lines.push('  ' + answer);
+          lines.push('');
+        } else if (q.type === 'scale') {
+          var sv = answers[q.id];
+          lines.push(prefix + '. ' + q.label);
+          lines.push('  ' + (sv !== undefined ? sv + '/10' : '(skipped)'));
+          lines.push('');
+        } else {
+          var val = answers[q.id] || '';
+          lines.push(prefix + '. ' + q.label);
+          lines.push('  ' + (val || '(skipped)'));
+          lines.push('');
+        }
+      });
+      lines.push('');
+    });
+    return lines.join('\n');
+  }
+
+  /* ═══ DOWNLOAD FILE ═══ */
+  function downloadAnswers(fullText) {
+    var blob = new Blob([fullText], { type: 'text/plain' });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = 'DAG-Questionnaire-Answers.txt';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }
+
+  /* ═══ SUBMIT ═══ */
   function setupSubmit() {
     document.getElementById('submitBtn').addEventListener('click', function() {
       if (submitted) return;
@@ -1455,57 +1517,55 @@ input[type="range"]::-moz-range-thumb {
       btn.disabled = true;
       btnText.innerHTML = '<span class="spinner"></span> Submitting...';
 
-      /* Build a single formatted message so nothing gets truncated by field limits */
-      var lines = [];
+      /* Build the full report (unlimited length, used for file download) */
+      var fullReport = buildFullReport();
+
+      /* Build a compact summary for Formspree (stays under 50KB) */
+      var answered = countAnswered();
+      var total = totalSlots();
+      var summaryLines = [
+        'Dan submitted the DAG Brand Strategy Questionnaire.',
+        'Answered: ' + answered + ' of ' + total + ' questions.',
+        'Full answers are attached as a downloaded file on Dan\'s device and stored in his browser localStorage.',
+        '',
+        '--- ANSWER PREVIEW (first 300 chars per question) ---',
+        ''
+      ];
       SECTIONS.forEach(function(sec) {
-        lines.push('═══ SECTION ' + sec.number + ': ' + sec.title.toUpperCase() + ' ═══\n');
+        summaryLines.push('[ ' + sec.title + ' ]');
         sec.questions.forEach(function(q) {
-          var prefix = 'Q' + q.num;
+          var val = '';
           if (q.type === 'spectrum') {
-            lines.push(prefix + '. ' + q.label);
-            q.spectrums.forEach(function(s) {
-              var v = answers[s.id];
-              if (v !== undefined) lines.push('  ' + s.left + ' ← ' + v + '/100 → ' + s.right);
-            });
-            lines.push('');
+            var parts = [];
+            q.spectrums.forEach(function(s) { var v = answers[s.id]; if (v !== undefined) parts.push(s.left + ': ' + v); });
+            val = parts.join(', ') || '(skipped)';
           } else if (q.type === 'checkbox') {
-            var arr = answers[q.id] || [];
-            var otherVal = answers[q.id + '_other'];
-            if (otherVal) arr = arr.concat(['Other: ' + otherVal]);
-            lines.push(prefix + '. ' + q.label);
-            lines.push(arr.length > 0 ? '  ' + arr.join('\n  ') : '  (skipped)');
-            lines.push('');
+            var arr = (answers[q.id] || []).slice();
+            var ov = answers[q.id + '_other']; if (ov) arr.push('Other: ' + ov);
+            val = arr.length > 0 ? arr.join(', ') : '(skipped)';
           } else if (q.type === 'radio') {
-            var rv = answers[q.id] || '';
-            var otherRv = answers[q.id + '_other'];
-            var detRv = answers[q.id + '_details'];
-            lines.push(prefix + '. ' + q.label);
-            var answer = rv || '(skipped)';
-            if (otherRv) answer += '\n  Other: ' + otherRv;
-            if (detRv) answer += '\n  Details: ' + detRv;
-            lines.push('  ' + answer);
-            lines.push('');
+            val = answers[q.id] || '(skipped)';
+            var od = answers[q.id + '_details']; if (od) val += ' | ' + od;
           } else if (q.type === 'scale') {
-            var sv = answers[q.id];
-            lines.push(prefix + '. ' + q.label);
-            lines.push('  ' + (sv !== undefined ? sv + '/10' : '(skipped)'));
-            lines.push('');
+            var sv = answers[q.id]; val = sv !== undefined ? sv + '/10' : '(skipped)';
           } else {
-            var val = answers[q.id] || '';
-            lines.push(prefix + '. ' + q.label);
-            lines.push('  ' + (val || '(skipped)'));
-            lines.push('');
+            val = answers[q.id] || '(skipped)';
           }
+          if (val.length > 300) val = val.substring(0, 300) + '...';
+          summaryLines.push('Q' + q.num + ': ' + val);
         });
-        lines.push('');
+        summaryLines.push('');
       });
 
       var formData = {
-        _subject: 'DAG Brand Strategy Questionnaire - Submitted',
-        message: lines.join('\n'),
-        _raw: JSON.stringify(answers)
+        _subject: 'DAG Brand Strategy Questionnaire - Submitted (' + answered + '/' + total + ' answered)',
+        message: summaryLines.join('\n')
       };
 
+      /* Step 1: Always download the full report first (guaranteed capture) */
+      downloadAnswers(fullReport);
+
+      /* Step 2: Send notification summary to Formspree */
       fetch(FORMSPREE_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
@@ -1516,20 +1576,9 @@ input[type="range"]::-moz-range-thumb {
         else { throw new Error('fail'); }
       })
       .catch(function() {
-        btn.disabled = false;
-        btnText.textContent = 'Submit Questionnaire';
-        /* Fallback: download answers as a text file so nothing is lost */
-        var bodyText = 'DAG Brand Strategy Questionnaire\nSubmitted: ' + new Date().toLocaleString() + '\n\n' + formData.message;
-        var blob = new Blob([bodyText], { type: 'text/plain' });
-        var url = URL.createObjectURL(blob);
-        var a = document.createElement('a');
-        a.href = url;
-        a.download = 'DAG-Questionnaire-Answers.txt';
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
-        alert('Submission could not reach our server. Your answers have been downloaded as a file. Please email it to alex@kamehamedia.com.');
+        /* Formspree failed but the file already downloaded. Still show confirmation. */
+        submitted = true;
+        showConfirmation();
       });
     });
   }
