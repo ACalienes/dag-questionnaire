@@ -839,7 +839,7 @@ input[type="range"]::-moz-range-thumb {
   <!-- SUBMIT -->
   <div class="submit-section" id="submitSection">
     <h3>Ready to submit?</h3>
-    <p>You have answered <strong id="answeredCount">0</strong> of 58 questions. Everything saves automatically, so you can come back and add more before submitting. When you submit, a copy of your answers will download to your device and Alex will be notified.</p>
+    <p>You have answered <strong id="answeredCount">0</strong> of 58 questions. Everything saves automatically, so you can come back and add more before submitting. Once submitted, Alex will follow up with you shortly.</p>
     <button class="submit-btn" id="submitBtn" type="button">
       <span id="submitBtnText">Submit Questionnaire</span>
     </button>
@@ -849,7 +849,7 @@ input[type="range"]::-moz-range-thumb {
   <div class="confirmation" id="confirmation">
     <div class="check-circle">&#10003;</div>
     <h2>Thank you, Dan.</h2>
-    <p>Your answers have been downloaded to your device and Alex has been notified. He will follow up with you shortly.</p>
+    <p>Your answers have been submitted. Alex will follow up with you shortly.</p>
   </div>
 
 </main>
@@ -1517,55 +1517,16 @@ input[type="range"]::-moz-range-thumb {
       btn.disabled = true;
       btnText.innerHTML = '<span class="spinner"></span> Submitting...';
 
-      /* Build the full report (unlimited length, used for file download) */
       var fullReport = buildFullReport();
-
-      /* Build a compact summary for Formspree (stays under 50KB) */
       var answered = countAnswered();
       var total = totalSlots();
-      var summaryLines = [
-        'Dan submitted the DAG Brand Strategy Questionnaire.',
-        'Answered: ' + answered + ' of ' + total + ' questions.',
-        'Full answers are attached as a downloaded file on Dan\'s device and stored in his browser localStorage.',
-        '',
-        '--- ANSWER PREVIEW (first 300 chars per question) ---',
-        ''
-      ];
-      SECTIONS.forEach(function(sec) {
-        summaryLines.push('[ ' + sec.title + ' ]');
-        sec.questions.forEach(function(q) {
-          var val = '';
-          if (q.type === 'spectrum') {
-            var parts = [];
-            q.spectrums.forEach(function(s) { var v = answers[s.id]; if (v !== undefined) parts.push(s.left + ': ' + v); });
-            val = parts.join(', ') || '(skipped)';
-          } else if (q.type === 'checkbox') {
-            var arr = (answers[q.id] || []).slice();
-            var ov = answers[q.id + '_other']; if (ov) arr.push('Other: ' + ov);
-            val = arr.length > 0 ? arr.join(', ') : '(skipped)';
-          } else if (q.type === 'radio') {
-            val = answers[q.id] || '(skipped)';
-            var od = answers[q.id + '_details']; if (od) val += ' | ' + od;
-          } else if (q.type === 'scale') {
-            var sv = answers[q.id]; val = sv !== undefined ? sv + '/10' : '(skipped)';
-          } else {
-            val = answers[q.id] || '(skipped)';
-          }
-          if (val.length > 300) val = val.substring(0, 300) + '...';
-          summaryLines.push('Q' + q.num + ': ' + val);
-        });
-        summaryLines.push('');
-      });
 
+      /* Send the full report to Formspree. One field, maximum space for answers. */
       var formData = {
         _subject: 'DAG Brand Strategy Questionnaire - Submitted (' + answered + '/' + total + ' answered)',
-        message: summaryLines.join('\n')
+        message: fullReport
       };
 
-      /* Step 1: Always download the full report first (guaranteed capture) */
-      downloadAnswers(fullReport);
-
-      /* Step 2: Send notification summary to Formspree */
       fetch(FORMSPREE_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
@@ -1576,9 +1537,11 @@ input[type="range"]::-moz-range-thumb {
         else { throw new Error('fail'); }
       })
       .catch(function() {
-        /* Formspree failed but the file already downloaded. Still show confirmation. */
-        submitted = true;
-        showConfirmation();
+        /* Formspree failed. Download the full answers as a backup file. */
+        btn.disabled = false;
+        btnText.textContent = 'Submit Questionnaire';
+        downloadAnswers(fullReport);
+        alert('Submission could not reach our server. Your answers have been downloaded as a file. Please email it to alex@kamehamedia.com.');
       });
     });
   }
